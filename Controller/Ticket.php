@@ -6,7 +6,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\KernelInterface;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Contracts\Translation\TranslatorInterface;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -16,6 +15,7 @@ use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Webkul\UVDesk\CoreFrameworkBundle\Entity as CoreEntities;
+use Webkul\UVDesk\CoreFrameworkBundle\FileSystem\FileSystem;
 use Webkul\UVDesk\CoreFrameworkBundle\Services as CoreServices;
 use Webkul\UVDesk\SupportCenterBundle\Entity as SupportEntities;
 use Webkul\UVDesk\SupportCenterBundle\Form\Ticket as TicketForm;
@@ -561,7 +561,7 @@ class Ticket extends AbstractController
         return $response;
     }
 
-    public function downloadAttachmentZip(Request $request)
+    public function downloadAttachmentZip(Request $request, FileSystem $fileSystem)
     {
         $threadId = $request->attributes->get('threadId');
         $attachmentRepository = $this->em->getRepository(CoreEntities\Attachment::class);
@@ -607,10 +607,10 @@ class Ticket extends AbstractController
 
         // Add files to ZIP
         foreach ($attachments as $attachment) {
-            $filePath = substr($attachment->getPath(), 1); // Remove leading slash
+            $filePath = $fileSystem->getAttachmentAbsolutePath($attachment);
 
             if (file_exists($filePath)) {
-                $zip->addFile($filePath, basename($filePath));
+                $zip->addFile($filePath, $attachment->getName());
             }
         }
 
@@ -630,7 +630,7 @@ class Ticket extends AbstractController
         return $response;
     }
 
-    public function downloadAttachment(Request $request)
+    public function downloadAttachment(Request $request, FileSystem $fileSystem)
     {
         $attachmentId = $request->attributes->get('attachmentId');
         $attachment = $this->em->getRepository(CoreEntities\Attachment::class)->findOneById($attachmentId);
@@ -656,15 +656,7 @@ class Ticket extends AbstractController
             }
         }
 
-        $path = $this->kernel->getProjectDir() . "/public/" . $attachment->getPath();
-
-        return new StreamedResponse(function () use ($path) {
-            readfile($path);
-        }, 200, [
-            'Content-Type'        => $attachment->getContentType(),
-            'Content-Disposition' => 'attachment; filename="' . $attachment->getName() . '"',
-            'Content-Length'      => $attachment->getSize(),
-        ]);
+        return $fileSystem->createAttachmentResponse($attachment, $request->query->getBoolean('preview'));
     }
 
     public function ticketCollaboratorXhr(Request $request)
