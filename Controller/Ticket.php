@@ -13,6 +13,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Webkul\UVDesk\CoreFrameworkBundle\Entity as CoreEntities;
 use Webkul\UVDesk\CoreFrameworkBundle\FileSystem\FileSystem;
@@ -428,8 +429,14 @@ class Ticket extends AbstractController
         $json = array();
 
         if ($request->isXmlHttpRequest()) {
+            $ticket = $this->em->getRepository(CoreEntities\Ticket::class)->find((int) $request->attributes->get('id'));
+
+            if (empty($ticket) || ! $this->canViewThreads($ticket, $request)) {
+                throw new AccessDeniedHttpException('Access Denied', null, 403);
+            }
+
             $repository = $this->em->getRepository(CoreEntities\Thread::class);
-            $json = $repository->getAllCustomerThreads($request->attributes->get('id'), $request->query, $container);
+            $json = $repository->getAllCustomerThreads($ticket->getId(), $request->query, $container);
         }
 
         $response = new Response(json_encode($json));
@@ -489,6 +496,19 @@ class Ticket extends AbstractController
         ];
 
         return $this->render('@UVDeskSupportCenter/Knowledgebase/ticketView.html.twig', $twigResponse);
+    }
+
+    // Allow the ticket's customer, its collaborators, and visitors who opened a valid read-only link for it
+    private function canViewThreads(CoreEntities\Ticket $ticket, Request $request): bool
+    {
+        if (in_array($ticket->getId(), $request->getSession()->get('accessed_public_links', []))) {
+            return true;
+        }
+
+        $user = $this->userService->getSessionUser();
+
+        return ! empty($user)
+            && ($user->getId() == $ticket->getCustomer()->getId() || $this->isCollaborator($ticket, $user));
     }
 
     // Check if user is collaborator for the ticket
